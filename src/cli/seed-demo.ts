@@ -69,6 +69,9 @@ async function seedDemoData() {
         slug: DEMO_TENANT_SLUG,
         status: "active",
         planName: "pilot",
+        // Listed in the public partner directory with online orders open.
+        isPartner: true,
+        acceptsOnlineOrders: true,
         maxBranches: 3,
         maxUsers: 10,
         historyDays: 365,

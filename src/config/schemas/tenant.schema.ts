@@ -35,6 +35,8 @@ export const tenantSchema = z.object({
     ),
   status: tenantStatusSchema,
   planName: z.string().trim().min(1).max(50),
+  isPartner: z.boolean().default(false),
+  acceptsOnlineOrders: z.boolean().default(false),
   ...tenantFlagsSchema.shape,
   loyaltyMinScore: z.number().int().min(1).default(5),
   loyaltyMinBasketRwf: rwfIntSchema.default(10000),
@@ -63,6 +65,9 @@ export const updateTenantSettingsSchema = z
     businessAddress: z.string().max(300).nullable().optional(),
     businessTin: z.string().max(40).nullable().optional(),
     receiptVisibility: receiptVisibilitySchema.partial().optional(),
+    // Public directory: show the shop and its catalogue on the NtangoPOS site.
+    isPartner: z.boolean().optional(),
+    acceptsOnlineOrders: z.boolean().optional(),
   })
   .refine(
     (data) =>

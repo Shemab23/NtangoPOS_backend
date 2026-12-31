@@ -82,6 +82,17 @@ npm test                # Run Vitest suite
 npm run build           # Production tsup bundle
 ```
 
+## Public Partner Directory (opt-in)
+
+Listed partner shops are public and read-only: no auth, and nothing beyond what the shop opts in to publish.
+
+- **Opt-in flags:** `tenants.is_partner` (default `false`) and `tenants.accepts_online_orders` (default `false`), added by `drizzle/0002_partner_directory.sql`. Only `active` tenants with `is_partner = true` are exposed, and only their active branches and active products.
+- **`GET /api/public/partners?q=&onlineOnly=`** → `{ partners: PublicPartnerSummary[] }`. `q` matches shop name, branch names/locations, product names and category names; `onlineOnly=true` keeps only shops that accept online orders. Each summary carries the branch list (for location and filtering), product count, categories, `acceptsOnlineOrders` and up to 6 `matchingProducts`.
+- **`GET /api/public/partners/:slug`** → `{ partner: PublicPartnerDetail }`, or `404` when the slug is not a listed partner. Adds `categoriesList` and `products` (`priceRwf`, `unitLabel`, `categoryName`, `allowFractional`, and `stockByBranch[branchId] = { currentStock, inStock }`). Stock is derived from `stock_movements` (`COALESCE(SUM(quantity_delta), 0)`; in stock when `> 0`).
+- **Owner control:** `PATCH /api/tenant/settings` accepts optional `isPartner` and `acceptsOnlineOrders` (owner only). The frontend exposes both under Owner desk → Plan & device; it disables the online-orders toggle until the shop is listed, so set `isPartner: true` when enabling online orders.
+- Both routes are registered in OpenAPI (`/docs`, `/openapi.json`, tag `Public`) and covered by `src/test/public-partners.test.ts`. `npm run db:seed:demo` marks `anme-trading-demo` as a listed partner that accepts online orders.
+- The production Render service must be redeployed after these routes/migration exist; older deployments return `404` on `/api/public/partners`.
+
 **Render Deployment**
 
 - Build Command: npm ci && npm run build

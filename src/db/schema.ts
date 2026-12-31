@@ -53,6 +53,12 @@ export const tenants = pgTable("tenants", {
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   planName: varchar("plan_name", { length: 50 }).default("pilot").notNull(),
 
+  // Public partner directory (/api/public/partners). Opt-in per shop.
+  isPartner: boolean("is_partner").default(false).notNull(),
+  acceptsOnlineOrders: boolean("accepts_online_orders")
+    .default(false)
+    .notNull(),
+
   // Feature flags (Rule 2: locks extras, never survival)
   maxBranches: integer("max_branches").default(3).notNull(),
   maxUsers: integer("max_users").default(10).notNull(),

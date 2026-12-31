@@ -14,6 +14,8 @@ import { paymentService } from "../services/payment.service.js";
 import { saleService } from "../services/sale.service.js";
 import { userService } from "../services/user.service.js";
 import * as dbClient from "../db/client.js";
+import { clearPinRateLimitForTests } from "../routes/auth.route.js";
+import { AppError } from "../lib/errors.js";
 
 describe("Full V1 Endpoint Coverage & Tenant Isolation", () => {
   const secret = getEnv().AUTH_SECRET;
@@ -34,6 +36,7 @@ describe("Full V1 Endpoint Coverage & Tenant Isolation", () => {
   );
 
   beforeEach(() => {
+    clearPinRateLimitForTests();
     vi.restoreAllMocks();
     const fakeTx = {} as any;
     vi.spyOn(dbClient, "getDb").mockReturnValue({
@@ -437,5 +440,82 @@ describe("Full V1 Endpoint Coverage & Tenant Isolation", () => {
           .set("Authorization", `Bearer ${cashierToken}`)
       ).status,
     ).toBe(200);
+  });
+
+  it("refuses cashier access (403) across owner-only endpoints", async () => {
+    const ownerOnlyRequests = [
+      request(app)
+        .post("/api/users/cashiers")
+        .set("Authorization", `Bearer ${cashierToken}`)
+        .send({ branchId, name: "New Cashier", pin: "1234" }),
+      request(app)
+        .patch(`/api/users/${cashierId}/pin`)
+        .set("Authorization", `Bearer ${cashierToken}`)
+        .send({ pin: "5678" }),
+      request(app)
+        .post("/api/branches")
+        .set("Authorization", `Bearer ${cashierToken}`)
+        .send({ name: "Nyamirambo", location: "Kigali" }),
+      request(app)
+        .post("/api/catalogue/products")
+        .set("Authorization", `Bearer ${cashierToken}`)
+        .send({ name: "Soap", priceRwf: 1000 }),
+      request(app)
+        .post("/api/inventory/restock")
+        .set("Authorization", `Bearer ${cashierToken}`)
+        .send({
+          branchId,
+          productId: itemId,
+          quantity: 10,
+          reason: "Delivery",
+        }),
+      request(app)
+        .post("/api/ussd-channels")
+        .set("Authorization", `Bearer ${cashierToken}`)
+        .send({
+          branchId,
+          label: "MTN",
+          ussdTemplate: "*182*8*1*123456*{amount}#",
+          accountName: "Shop",
+        }),
+      request(app)
+        .patch("/api/tenant/settings")
+        .set("Authorization", `Bearer ${cashierToken}`)
+        .send({ receiptHeader: "Welcome" }),
+      request(app)
+        .get("/api/tenant/audit-logs")
+        .set("Authorization", `Bearer ${cashierToken}`),
+    ];
+
+    const responses = await Promise.all(ownerOnlyRequests);
+    for (const res of responses) {
+      expect(res.status).toBe(403);
+    }
+  });
+
+  it("rate-limits repeated failed cashier PIN attempts with 429", async () => {
+    vi.spyOn(userService, "loginCashierPin").mockRejectedValue(
+      AppError.unauthorized("Invalid PIN"),
+    );
+
+    const payload = {
+      tenantSlug: "anme-trading-demo",
+      branchId,
+      userId: cashierId,
+      pin: "0000",
+    };
+
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const res = await request(app)
+        .post("/api/auth/cashier/login")
+        .send(payload);
+      expect(res.status).toBe(401);
+    }
+
+    const blocked = await request(app)
+      .post("/api/auth/cashier/login")
+      .send(payload);
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers["retry-after"]).toBeDefined();
   });
 });

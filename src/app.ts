@@ -21,6 +21,7 @@ import customerRouter from "./routes/customer.route.js";
 import ussdRouter from "./routes/ussd.route.js";
 import paymentRouter from "./routes/payment.route.js";
 import saleRouter from "./routes/sale.route.js";
+import publicRouter from "./routes/public.route.js";
 
 export const app = express();
 
@@ -45,6 +46,7 @@ app.use("/api/customers", customerRouter);
 app.use("/api/ussd-channels", ussdRouter);
 app.use("/api/payments", paymentRouter);
 app.use("/api/sales", saleRouter);
+app.use("/api/public", publicRouter);
 
 app.get("/", (_req, res) => {
   res.status(200).type("html").send(renderWelcomePage());

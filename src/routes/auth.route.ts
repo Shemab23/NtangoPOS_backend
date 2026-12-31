@@ -14,6 +14,45 @@ import { userService } from "../services/user.service.js";
 
 const router = Router();
 
+// Sliding-window PIN attempt limiter to prevent brute-forcing 4-6 digit PINs.
+const PIN_WINDOW_MS = 15 * 60 * 1000;
+const PIN_MAX_ATTEMPTS = 5;
+const pinAttempts = new Map<string, { count: number; resetAt: number }>();
+
+export function clearPinRateLimitForTests(): void {
+  pinAttempts.clear();
+}
+
+function pinAttemptKey(
+  tenantSlug: string,
+  branchId: string,
+  userId: string,
+): string {
+  return `${tenantSlug.trim().toLowerCase()}:${branchId}:${userId}`;
+}
+
+function checkPinRateLimit(key: string, now = Date.now()): number | null {
+  const entry = pinAttempts.get(key);
+  if (!entry) return null;
+  if (now >= entry.resetAt) {
+    pinAttempts.delete(key);
+    return null;
+  }
+  if (entry.count >= PIN_MAX_ATTEMPTS) {
+    return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+  }
+  return null;
+}
+
+function recordFailedPinAttempt(key: string, now = Date.now()): void {
+  const existing = pinAttempts.get(key);
+  if (!existing || now >= existing.resetAt) {
+    pinAttempts.set(key, { count: 1, resetAt: now + PIN_WINDOW_MS });
+    return;
+  }
+  existing.count += 1;
+}
+
 // --- POST /api/auth/owner/login ---
 router.post(
   "/owner/login",
@@ -131,9 +170,29 @@ router.post(
   "/cashier/login",
   validate({ body: cashierPinLoginSchema }),
   async (req: TypedRequest<typeof cashierPinLoginSchema>, res, next) => {
+    const body = req.validated!.body;
+    const attemptKey = pinAttemptKey(
+      body.tenantSlug,
+      body.branchId,
+      body.userId,
+    );
+    const retryAfterSec = checkPinRateLimit(attemptKey);
+    if (retryAfterSec !== null) {
+      res.setHeader("Retry-After", String(retryAfterSec));
+      res.status(429).json({
+        error: {
+          code: "TOO_MANY_ATTEMPTS",
+          message:
+            "Too many failed PIN attempts. Wait 15 minutes or ask your manager to reset your PIN.",
+        },
+      });
+      return;
+    }
+
     try {
       const db = getDb();
-      const result = await userService.loginCashierPin(db, req.validated!.body);
+      const result = await userService.loginCashierPin(db, body);
+      pinAttempts.delete(attemptKey);
 
       const token = signAuthToken(
         {
@@ -152,6 +211,7 @@ router.post(
         tenant: result.tenant,
       });
     } catch (err) {
+      recordFailedPinAttempt(attemptKey);
       next(err);
     }
   },
@@ -177,6 +237,7 @@ registerRoute({
     "200": { description: "Authenticated cashier session scoped to branch" },
     "401": { description: "Invalid PIN or credentials" },
     "403": { description: "Branch is closed or unavailable" },
+    "429": { description: "Too many failed PIN attempts" },
   },
 });
 
