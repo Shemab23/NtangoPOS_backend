@@ -9,6 +9,7 @@ import {
   shapePartnerSummary,
 } from "../services/partner.service.js";
 import { partnerService } from "../services/partner.service.js";
+import * as dbClient from "../db/client.js";
 
 const tenant = {
   id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -161,14 +162,19 @@ describe("public partner shaping", () => {
 
   it("keeps partnerMatchesTokens honest for empty and multi-token queries", () => {
     expect(partnerMatchesTokens(["anme trading"], [])).toBe(true);
-    expect(partnerMatchesTokens(["anme trading"], ["anme", "trading"])).toBe(true);
-    expect(partnerMatchesTokens(["anme trading"], ["anme", "sugar"])).toBe(false);
+    expect(partnerMatchesTokens(["anme trading"], ["anme", "trading"])).toBe(
+      true,
+    );
+    expect(partnerMatchesTokens(["anme trading"], ["anme", "sugar"])).toBe(
+      false,
+    );
   });
 });
 
 describe("public partner routes", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(dbClient, "getDb").mockReturnValue({} as never);
   });
 
   it("GET /api/public/partners is public and passes q + onlineOnly", async () => {
