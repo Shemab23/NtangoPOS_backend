@@ -18,3 +18,4 @@ npm-debug.log*
 .DS_Store
 .idea/
 .vscode/
+/src/cli/admin-tui.ts
