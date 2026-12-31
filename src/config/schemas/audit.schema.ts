@@ -14,6 +14,13 @@ export const auditActionSchema = z.enum([
   "payment.cancelled",
   "settings.updated",
   "export.generated",
+  "user.deleted",
+  "branch.deleted",
+  "product.deleted",
+  "category.deleted",
+  "tax_group.deleted",
+  "channel.deleted",
+  "contact.report_received",
 ]);
 
 // Owner-only filtered CSV export query

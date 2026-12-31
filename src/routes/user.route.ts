@@ -10,6 +10,7 @@ import { validate, type TypedRequest } from "../middleware/validate.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { registerRoute } from "../lib/openapi.js";
 import { userService } from "../services/user.service.js";
+import { deletionService } from "../services/deletion.service.js";
 
 const router = Router();
 
@@ -205,6 +206,51 @@ registerRoute({
   pathParams: [{ name: "id", description: "Cashier UUID" }],
   responses: {
     "200": { description: "Cashier reactivated (isActive = true)" },
+  },
+});
+
+// --- DELETE /api/users/:id (Guarded Hard Delete) ---
+router.delete(
+  "/:id",
+  requireAuth(),
+  requireRole("owner"),
+  validate({ params: userIdParamSchema }),
+  async (
+    req: TypedRequest<
+      typeof emptySchema,
+      typeof emptySchema,
+      typeof userIdParamSchema
+    >,
+    res,
+    next,
+  ) => {
+    try {
+      const db = getDb();
+      const result = await db.transaction((tx) =>
+        deletionService.deleteCashier(
+          tx,
+          req.auth!.tenantId,
+          req.auth!.userId,
+          req.validated!.params.id,
+        ),
+      );
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+registerRoute({
+  method: "delete",
+  path: "/api/users/{id}",
+  tag: "Users",
+  summary:
+    "Permanently delete a cashier only when they have no sales/stock history and at most 3 linked audit/payment rows (otherwise deactivate)",
+  pathParams: [{ name: "id", description: "Cashier UUID" }],
+  responses: {
+    "200": { description: "Cashier permanently deleted" },
+    "409": { description: "HARD_DELETE_BLOCKED: use deactivate instead" },
   },
 });
 

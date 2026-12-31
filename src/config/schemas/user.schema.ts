@@ -7,6 +7,8 @@ export const userRoleSchema = z.enum(["owner", "cashier"]);
 export const ownerLoginSchema = z.object({
   email: z.email("Valid email is required"),
   password: z.string().min(1, "Password is required"),
+  /** Optional business picked on the login screen; must match the owner's tenant. */
+  tenantSlug: z.string().trim().toLowerCase().min(2).max(80).optional(),
 });
 
 export const changeOwnerPasswordSchema = z
@@ -24,6 +26,13 @@ export const cashierPinLoginSchema = z.object({
   tenantSlug: z.string().trim().toLowerCase().min(2),
   branchId: uuidSchema,
   userId: uuidSchema,
+  pin: cashierPinSchema,
+});
+
+// Simple staff sign-in from the business picker: the selected tenant plus the
+// exact PIN the owner gave the staff member. No branch/user UUIDs needed.
+export const staffPinLoginSchema = z.object({
+  tenantSlug: z.string().trim().toLowerCase().min(2, "Choose your business first"),
   pin: cashierPinSchema,
 });
 
@@ -56,6 +65,20 @@ export const cliProvisionTenantOwnerSchema = z.object({
   ownerEmail: z.string().trim().toLowerCase().email(),
   temporaryPassword: ownerPasswordSchema,
   initialBranchName: z.string().trim().min(2).max(120).default("Main Branch"),
+  kind: z
+    .enum([
+      "grocery",
+      "pharmacy",
+      "restaurant",
+      "boutique",
+      "electronics",
+      "cosmetics",
+      "stationery",
+      "hardware",
+      "other",
+    ])
+    .default("grocery"),
+  logoUrl: z.string().trim().url().max(500).nullable().optional(),
 });
 
 export type OwnerLoginInput = z.infer<typeof ownerLoginSchema>;
@@ -63,6 +86,7 @@ export type ChangeOwnerPasswordInput = z.infer<
   typeof changeOwnerPasswordSchema
 >;
 export type CashierPinLoginInput = z.infer<typeof cashierPinLoginSchema>;
+export type StaffPinLoginInput = z.infer<typeof staffPinLoginSchema>;
 export type CreateCashierInput = z.infer<typeof createCashierSchema>;
 export type ResetCashierPinInput = z.infer<typeof resetCashierPinSchema>;
 export type CliProvisionTenantOwnerInput = z.infer<

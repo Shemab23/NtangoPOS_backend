@@ -22,6 +22,13 @@
       "when": 1798692097018,
       "tag": "0002_partner_directory",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798729735049,
+      "tag": "0003_mute_wraith",
+      "breakpoints": true
     }
   ]
 }

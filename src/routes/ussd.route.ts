@@ -11,6 +11,7 @@ import { validate, type TypedRequest } from "../middleware/validate.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { registerRoute } from "../lib/openapi.js";
 import { ussdService } from "../services/ussd.service.js";
+import { deletionService } from "../services/deletion.service.js";
 
 const router = Router();
 const idParamSchema = z.object({ id: uuidSchema });
@@ -206,6 +207,51 @@ registerRoute({
     properties: { amountRwf: { type: "integer" } },
   },
   responses: { "200": { description: "Rendered USSD string and QR payload" } },
+});
+
+// --- DELETE /api/ussd-channels/:id (Guarded Hard Delete) ---
+router.delete(
+  "/:id",
+  requireAuth(),
+  requireRole("owner"),
+  validate({ params: idParamSchema }),
+  async (
+    req: TypedRequest<
+      typeof emptySchema,
+      typeof emptySchema,
+      typeof idParamSchema
+    >,
+    res,
+    next,
+  ) => {
+    try {
+      const db = getDb();
+      const result = await db.transaction((tx) =>
+        deletionService.deleteChannel(
+          tx,
+          req.auth!.tenantId,
+          req.auth!.userId,
+          req.validated!.params.id,
+        ),
+      );
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+registerRoute({
+  method: "delete",
+  path: "/api/ussd-channels/{id}",
+  tag: "USSD Channels",
+  summary:
+    "Permanently delete a channel referenced by at most 3 payment records (otherwise deactivate it)",
+  pathParams: [{ name: "id", description: "USSD Channel UUID" }],
+  responses: {
+    "200": { description: "USSD channel permanently deleted" },
+    "409": { description: "HARD_DELETE_BLOCKED: deactivate it instead" },
+  },
 });
 
 export default router;

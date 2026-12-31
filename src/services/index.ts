@@ -9,3 +9,6 @@ export * from "./customer.service.js";
 export * from "./ussd.service.js";
 export * from "./payment.service.js";
 export * from "./sale.service.js";
+export * from "./contact.service.js";
+export * from "./deletion.service.js";
+export * from "./tenant-wipe.service.js";

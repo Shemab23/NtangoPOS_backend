@@ -160,6 +160,73 @@ describe("public partner shaping", () => {
     ]);
   });
 
+  it("filters by location, category, kind and in-stock availability, and exposes logo + kind", () => {
+    const branded = {
+      ...tenant,
+      kind: "grocery",
+      logoUrl: "https://cdn.example.com/anme-logo.webp",
+    };
+    const stock = [
+      { productId: "p1", branchId: "b1", currentStock: "0" },
+      { productId: "p2", branchId: "b2", currentStock: "4" },
+      // Stock on a closed branch does not count.
+      { productId: "p1", branchId: "b3", currentStock: "20" },
+    ];
+
+    const byKind = shapePartnerSummary(branded, branches, productRows, {
+      kind: "grocery",
+    });
+    expect(byKind!.kind).toBe("grocery");
+    expect(byKind!.logoUrl).toBe("https://cdn.example.com/anme-logo.webp");
+    expect(byKind!.inStockProductCount).toBe(0);
+
+    expect(
+      shapePartnerSummary(branded, branches, productRows, { kind: "pharmacy" }),
+    ).toBeNull();
+    expect(
+      shapePartnerSummary(branded, branches, productRows, { location: "remera" }),
+    ).toBeNull();
+    expect(
+      shapePartnerSummary(branded, branches, productRows, { location: "nyabugogo" }),
+    ).not.toBeNull();
+    expect(
+      shapePartnerSummary(branded, branches, productRows, { category: "Dairy" }),
+    ).not.toBeNull();
+    expect(
+      shapePartnerSummary(branded, branches, productRows, { category: "Bakery" }),
+    ).toBeNull();
+
+    // In-stock filter only counts stock at active branches.
+    const inStock = shapePartnerSummary(
+      branded,
+      branches,
+      productRows,
+      { inStockOnly: true },
+      stock,
+    );
+    expect(inStock).not.toBeNull();
+    expect(inStock!.inStockProductCount).toBe(1);
+
+    const notInStock = shapePartnerSummary(
+      branded,
+      branches,
+      productRows,
+      { inStockOnly: true },
+      [{ productId: "p1", branchId: "b3", currentStock: "20" }],
+    );
+    expect(notInStock).toBeNull();
+
+    // Stacked filters narrow further: location + in-stock at that location.
+    const stacked = shapePartnerSummary(
+      branded,
+      branches,
+      productRows,
+      { q: "milk", location: "remera", category: "Dairy", inStockOnly: true },
+      stock,
+    );
+    expect(stacked).toBeNull();
+  });
+
   it("keeps partnerMatchesTokens honest for empty and multi-token queries", () => {
     expect(partnerMatchesTokens(["anme trading"], [])).toBe(true);
     expect(partnerMatchesTokens(["anme trading"], ["anme", "trading"])).toBe(
@@ -190,6 +257,10 @@ describe("public partner routes", () => {
     expect(spy).toHaveBeenCalledWith(expect.anything(), {
       q: "flour",
       onlineOnly: true,
+      location: undefined,
+      category: undefined,
+      kind: undefined,
+      inStockOnly: false,
     });
     expect(response.body.partners).toHaveLength(1);
     expect(response.body.partners[0].slug).toBe("anme-trading-demo");
@@ -204,6 +275,29 @@ describe("public partner routes", () => {
     expect(spy).toHaveBeenCalledWith(expect.anything(), {
       q: undefined,
       onlineOnly: false,
+      location: undefined,
+      category: undefined,
+      kind: undefined,
+      inStockOnly: false,
+    });
+  });
+
+  it("passes stacked location, category, kind and in-stock filters through", async () => {
+    const spy = vi
+      .spyOn(partnerService, "listPublicPartners")
+      .mockResolvedValue([]);
+
+    await request(app).get(
+      "/api/public/partners?q=milk&location=remera&category=Dairy&kind=grocery&inStockOnly=true",
+    );
+
+    expect(spy).toHaveBeenCalledWith(expect.anything(), {
+      q: "milk",
+      onlineOnly: false,
+      location: "remera",
+      category: "Dairy",
+      kind: "grocery",
+      inStockOnly: true,
     });
   });
 

@@ -20,6 +20,17 @@ export const tenantStatusEnum = pgEnum("tenant_status", [
   "suspended",
   "archived",
 ]);
+export const tenantKindEnum = pgEnum("tenant_kind", [
+  "grocery",
+  "pharmacy",
+  "restaurant",
+  "boutique",
+  "electronics",
+  "cosmetics",
+  "stationery",
+  "hardware",
+  "other",
+]);
 export const userRoleEnum = pgEnum("user_role", [
   "owner",
   "cashier",
@@ -33,15 +44,24 @@ export const movementTypeEnum = pgEnum("movement_type", [
   "adjustment",
   "refund",
 ]);
+
 export const paymentMethodEnum = pgEnum("payment_method", ["cash", "ussd"]);
+
 export const intentStatusEnum = pgEnum("intent_status", [
   "pending",
   "confirmed",
   "cancelled",
 ]);
+
 export const loyaltyDiscountTypeEnum = pgEnum("loyalty_discount_type", [
   "percent",
   "fixed",
+]);
+export const contactReportCategoryEnum = pgEnum("contact_report_category", [
+  "bug",
+  "client_incident",
+  "setup",
+  "other",
 ]);
 
 // --- 1. Tenancy, Flags & Settings ---
@@ -52,6 +72,10 @@ export const tenants = pgTable("tenants", {
   status: tenantStatusEnum("status").default("active").notNull(),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   planName: varchar("plan_name", { length: 50 }).default("pilot").notNull(),
+  kind: tenantKindEnum("kind").default("grocery").notNull(),
+  // Brand logo hosted on R2 (or any HTTPS URL). Used across the app:
+  // login picker, shell/owner header, partner directory and public profile.
+  logoUrl: text("logo_url"),
 
   // Public partner directory (/api/public/partners). Opt-in per shop.
   isPartner: boolean("is_partner").default(false).notNull(),
@@ -478,4 +502,28 @@ export const auditLogs = pgTable(
       .notNull(),
   },
   (t) => [index("audit_logs_tenant_date_idx").on(t.tenantId, t.createdAt)],
+);
+
+// --- 11. Contact & Incident Reports ---
+// Public intake for setup questions, bugs and incidents involving a visiting
+// client. Read manually from the database (no admin web route, Rule 11).
+export const contactReports = pgTable(
+  "contact_reports",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id").references(() => tenants.id, {
+      onDelete: "set null",
+    }),
+    category: contactReportCategoryEnum("category").default("other").notNull(),
+    name: varchar("name", { length: 120 }),
+    email: varchar("email", { length: 160 }),
+    phone: varchar("phone", { length: 40 }),
+    shopName: varchar("shop_name", { length: 120 }),
+    pagePath: varchar("page_path", { length: 200 }),
+    message: text("message").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("contact_reports_created_idx").on(t.createdAt)],
 );

@@ -25,6 +25,14 @@ export interface PublicPartnerFilters {
   q?: string;
   /** Only shops that accept online orders. */
   onlineOnly?: boolean;
+  /** Branch name/location or shop address contains this text. */
+  location?: string;
+  /** Shop has at least one active product in this category (name or id). */
+  category?: string;
+  /** Defined tenant kind (grocery, pharmacy, ...). */
+  kind?: string;
+  /** Shop has at least one product with positive stock at an active branch. */
+  inStockOnly?: boolean;
 }
 
 export interface PublicPartnerBranch {
@@ -38,11 +46,14 @@ export interface PublicPartnerSummary {
   id: string;
   name: string;
   slug: string;
+  kind: string;
+  logoUrl: string | null;
   location: string | null;
   phone: string | null;
   acceptsOnlineOrders: boolean;
   branches: PublicPartnerBranch[];
   productCount: number;
+  inStockProductCount: number;
   categories: string[];
   /** Product names matching the search text (empty when no search). */
   matchingProducts: string[];
@@ -69,6 +80,8 @@ interface TenantRow {
   id: string;
   name: string;
   slug: string;
+  kind?: string;
+  logoUrl?: string | null;
   businessAddress: string | null;
   businessPhone: string | null;
   acceptsOnlineOrders: boolean;
@@ -138,9 +151,15 @@ export function shapePartnerSummary(
   tenantBranches: BranchRow[],
   tenantProducts: ProductRow[],
   filters: PublicPartnerFilters = {},
+  stockRows: StockRow[] = [],
 ): PublicPartnerSummary | null {
   const tokens = searchTokens(filters.q);
   if (filters.onlineOnly && !tenant.acceptsOnlineOrders) return null;
+
+  const tenantKind = tenant.kind ?? "other";
+  if (filters.kind && normalize(tenantKind) !== normalize(filters.kind)) {
+    return null;
+  }
 
   const branchList: PublicPartnerBranch[] = tenantBranches
     .filter((branch) => branch.status === "active")
@@ -150,6 +169,41 @@ export function shapePartnerSummary(
       location: branch.location ?? null,
       status: branch.status,
     }));
+
+  if (filters.location) {
+    const wanted = normalize(filters.location);
+    const places = [
+      tenant.businessAddress ?? "",
+      ...branchList.map((branch) => `${branch.name} ${branch.location ?? ""}`),
+    ];
+    if (!places.some((place) => place.toLowerCase().includes(wanted))) {
+      return null;
+    }
+  }
+
+  if (filters.category) {
+    const wanted = normalize(filters.category);
+    const hasCategory = tenantProducts.some(
+      (product) =>
+        product.categoryId === filters.category ||
+        (product.categoryName ?? "").toLowerCase() === wanted,
+    );
+    if (!hasCategory) return null;
+  }
+
+  const activeBranchIds = new Set(branchList.map((branch) => branch.id));
+  const productIds = new Set(tenantProducts.map((product) => product.id));
+  const inStockProductIds = new Set(
+    stockRows
+      .filter(
+        (row) =>
+          activeBranchIds.has(row.branchId) &&
+          isInStockAtBranch(Number(row.currentStock) || 0),
+      )
+      .map((row) => row.productId)
+      .filter((productId) => productIds.has(productId)),
+  );
+  if (filters.inStockOnly && inStockProductIds.size === 0) return null;
 
   const categoryNames = Array.from(
     new Set(
@@ -161,16 +215,21 @@ export function shapePartnerSummary(
 
   const haystackParts = [
     tenant.name,
+    tenantKind,
     ...branchList.map((branch) => `${branch.name} ${branch.location ?? ""}`),
     ...tenantProducts.map((product) => `${product.name} ${product.categoryName ?? ""}`),
   ];
 
   if (!partnerMatchesTokens(haystackParts, tokens)) return null;
 
+  const searchableProducts = filters.inStockOnly
+    ? tenantProducts.filter((product) => inStockProductIds.has(product.id))
+    : tenantProducts;
+
   const matchingProducts =
     tokens.length === 0
       ? []
-      : tenantProducts
+      : searchableProducts
           .filter((product) => {
             const text = `${product.name} ${product.categoryName ?? ""}`.toLowerCase();
             return tokens.some((token) => text.includes(token));
@@ -182,11 +241,14 @@ export function shapePartnerSummary(
     id: tenant.id,
     name: tenant.name,
     slug: tenant.slug,
+    kind: tenantKind,
+    logoUrl: tenant.logoUrl ?? null,
     location: tenant.businessAddress ?? null,
     phone: tenant.businessPhone ?? null,
     acceptsOnlineOrders: tenant.acceptsOnlineOrders,
     branches: branchList,
     productCount: tenantProducts.length,
+    inStockProductCount: inStockProductIds.size,
     categories: categoryNames,
     matchingProducts,
   };
@@ -259,10 +321,18 @@ const tenantColumns = {
   id: tenants.id,
   name: tenants.name,
   slug: tenants.slug,
+  kind: tenants.kind,
+  logoUrl: tenants.logoUrl,
   businessAddress: tenants.businessAddress,
   businessPhone: tenants.businessPhone,
   acceptsOnlineOrders: tenants.acceptsOnlineOrders,
 };
+
+function cleanFilter(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed.slice(0, 120) : undefined;
+}
 
 const branchColumns = {
   id: branches.id,
@@ -293,6 +363,10 @@ export const partnerService = {
     const filters: PublicPartnerFilters = {
       q: typeof rawFilters.q === "string" ? rawFilters.q.slice(0, 120) : undefined,
       onlineOnly: rawFilters.onlineOnly === true,
+      location: cleanFilter(rawFilters.location),
+      category: cleanFilter(rawFilters.category),
+      kind: cleanFilter(rawFilters.kind),
+      inStockOnly: rawFilters.inStockOnly === true,
     };
 
     const tenantRows = (await db
@@ -327,6 +401,23 @@ export const partnerService = {
       )
       .orderBy(asc(products.name))) as ProductRow[];
 
+    // Aggregate stock so the "in stock" filter and counts reflect real shelf
+    // availability at active branches only.
+    const stockRows = (await db
+      .select({
+        tenantId: stockMovements.tenantId,
+        productId: stockMovements.productId,
+        branchId: stockMovements.branchId,
+        currentStock: sql<string>`COALESCE(SUM(${stockMovements.quantityDelta}), 0)`,
+      })
+      .from(stockMovements)
+      .where(inArray(stockMovements.tenantId, tenantIds))
+      .groupBy(
+        stockMovements.tenantId,
+        stockMovements.productId,
+        stockMovements.branchId,
+      )) as Array<StockRow & { tenantId: string }>;
+
     const result: PublicPartnerSummary[] = [];
     for (const tenant of tenantRows) {
       const shaped = shapePartnerSummary(
@@ -334,6 +425,7 @@ export const partnerService = {
         branchRows.filter((branch) => branch.tenantId === tenant.id),
         productRows.filter((product) => product.tenantId === tenant.id),
         filters,
+        stockRows.filter((row) => row.tenantId === tenant.id),
       );
       if (shaped) result.push(shaped);
     }
@@ -358,6 +450,8 @@ export const partnerService = {
         id: true,
         name: true,
         slug: true,
+        kind: true,
+        logoUrl: true,
         businessAddress: true,
         businessPhone: true,
         acceptsOnlineOrders: true,

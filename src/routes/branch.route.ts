@@ -10,6 +10,7 @@ import { validate, type TypedRequest } from "../middleware/validate.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { registerRoute } from "../lib/openapi.js";
 import { branchService } from "../services/branch.service.js";
+import { deletionService } from "../services/deletion.service.js";
 
 const router = Router();
 const branchIdParamSchema = z.object({ id: uuidSchema });
@@ -176,6 +177,51 @@ registerRoute({
   responses: {
     "200": { description: "Branch closed and locked read-only" },
     "403": { description: "Branch already closed" },
+  },
+});
+
+// --- DELETE /api/branches/:id (Guarded Hard Delete) ---
+router.delete(
+  "/:id",
+  requireAuth(),
+  requireRole("owner"),
+  validate({ params: branchIdParamSchema }),
+  async (
+    req: TypedRequest<
+      typeof emptySchema,
+      typeof emptySchema,
+      typeof branchIdParamSchema
+    >,
+    res,
+    next,
+  ) => {
+    try {
+      const db = getDb();
+      const result = await db.transaction((tx) =>
+        deletionService.deleteBranch(
+          tx,
+          req.auth!.tenantId,
+          req.auth!.userId,
+          req.validated!.params.id,
+        ),
+      );
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+registerRoute({
+  method: "delete",
+  path: "/api/branches/{id}",
+  tag: "Branches",
+  summary:
+    "Permanently delete an unused branch (no sales, payments, stock movements or staff, and not the last active branch); otherwise close it",
+  pathParams: [{ name: "id", description: "Branch UUID" }],
+  responses: {
+    "200": { description: "Branch permanently deleted" },
+    "409": { description: "HARD_DELETE_BLOCKED or LAST_BRANCH" },
   },
 });
 

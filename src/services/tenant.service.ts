@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type { DbExecutor } from "../db/types.js";
-import { tenants } from "../db/schema.js";
+import { branches, tenants } from "../db/schema.js";
 import { AppError, firstRow } from "../lib/errors.js";
 import {
   updateTenantSettingsSchema,
@@ -60,5 +60,43 @@ export const tenantService = {
     });
 
     return updated;
+  },
+
+  /**
+   * Public business picker for /login. Safe fields only: never owners,
+   * emails, TIN, receipt settings or flags.
+   */
+  async listPublicTenants(db: DbExecutor) {
+    const rows = await db
+      .select({
+        id: tenants.id,
+        slug: tenants.slug,
+        name: tenants.name,
+        kind: tenants.kind,
+        logoUrl: tenants.logoUrl,
+        businessAddress: tenants.businessAddress,
+      })
+      .from(tenants)
+      .where(eq(tenants.status, "active"))
+      .orderBy(asc(tenants.name));
+
+    if (rows.length === 0) return [];
+    const branchRows = await db
+      .select({
+        id: branches.id,
+        tenantId: branches.tenantId,
+        name: branches.name,
+        location: branches.location,
+      })
+      .from(branches)
+      .where(eq(branches.status, "active"))
+      .orderBy(asc(branches.name));
+
+    return rows.map((tenant) => ({
+      ...tenant,
+      branches: branchRows
+        .filter((branch) => branch.tenantId === tenant.id)
+        .map(({ tenantId: _tenantId, ...branch }) => branch),
+    }));
   },
 };

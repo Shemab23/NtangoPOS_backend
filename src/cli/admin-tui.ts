@@ -9,7 +9,13 @@ import { hashSecret } from "../lib/crypto.js";
 import {
   cliProvisionTenantOwnerSchema,
   ownerPasswordSchema,
+  TENANT_KINDS,
+  logoUrlSchema,
 } from "../config/schemas/index.js";
+import {
+  formatTenantWipeCounts,
+  wipeTenantDataBySlug,
+} from "../services/tenant-wipe.service.js";
 
 function generateSuggestedPassword(length = 12): string {
   const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -66,6 +72,26 @@ async function provisionNewPilotTenant() {
         : "Only lowercase letters, numbers, and hyphens",
   });
 
+  const kind = await select({
+    message: "Shop kind (defined list):",
+    default: "grocery" as const,
+    choices: TENANT_KINDS.map((value) => ({ name: value, value })),
+  });
+
+  const logoUrl = await input({
+    message:
+      "Brand logo URL from R2 (public https:// URL, leave blank to add later in the owner profile):",
+    default: "",
+    validate: (v) => {
+      const trimmed = v.trim();
+      if (trimmed.length === 0) return true;
+      const parsed = logoUrlSchema.safeParse(trimmed);
+      return parsed.success
+        ? true
+        : (parsed.error.issues[0]?.message ?? "Enter a full https:// URL");
+    },
+  });
+
   const initialBranchName = await input({
     message: "Initial Branch Name:",
     default: "Main Branch",
@@ -99,6 +125,8 @@ async function provisionNewPilotTenant() {
     ownerEmail,
     temporaryPassword,
     initialBranchName,
+    kind,
+    logoUrl: logoUrl.trim().length > 0 ? logoUrl.trim() : null,
   });
 
   const db = getDb();
@@ -111,6 +139,8 @@ async function provisionNewPilotTenant() {
         slug: validated.tenantSlug,
         status: "active",
         planName: "pilot",
+        kind: validated.kind,
+        logoUrl: validated.logoUrl ?? null,
       })
       .returning();
 
@@ -162,6 +192,8 @@ async function provisionNewPilotTenant() {
   console.log("==========================================");
   console.log(`Tenant ID   : ${created.tenant.id}`);
   console.log(`Tenant Name : ${created.tenant.name} (${created.tenant.slug})`);
+  console.log(`Shop Kind   : ${created.tenant.kind}`);
+  console.log(`Logo URL    : ${created.tenant.logoUrl ?? "(none yet)"}`);
   console.log(`Branch      : ${created.branch.name} (${created.branch.id})`);
   console.log(`Owner Email : ${created.owner.email}`);
   console.log(`Temp Pass   : ${validated.temporaryPassword}`);
@@ -210,6 +242,8 @@ async function inspectTenantDetails() {
   console.log("==========================================");
   console.log(`ID               : ${tenant.id}`);
   console.log(`Status / Plan    : ${tenant.status} / ${tenant.planName}`);
+  console.log(`Shop Kind        : ${tenant.kind}`);
+  console.log(`Logo URL         : ${tenant.logoUrl ?? "(none)"}`);
   if (tenant.archivedAt) {
     console.log(`Archived At      : ${tenant.archivedAt.toISOString()}`);
   }
@@ -250,6 +284,25 @@ async function editTenantFlagsAndStatus() {
   const planName = await input({
     message: "Plan Name:",
     default: tenant.planName,
+  });
+
+  const kind = await select({
+    message: "Shop kind (defined list):",
+    default: tenant.kind,
+    choices: TENANT_KINDS.map((value) => ({ name: value, value })),
+  });
+
+  const logoUrl = await input({
+    message: "Brand logo URL from R2 (public https:// URL, blank to clear):",
+    default: tenant.logoUrl ?? "",
+    validate: (v) => {
+      const trimmed = v.trim();
+      if (trimmed.length === 0) return true;
+      const parsed = logoUrlSchema.safeParse(trimmed);
+      return parsed.success
+        ? true
+        : (parsed.error.issues[0]?.message ?? "Enter a full https:// URL");
+    },
   });
 
   const maxBranches =
@@ -296,6 +349,8 @@ async function editTenantFlagsAndStatus() {
       archivedAt:
         status === "archived" ? (tenant.archivedAt ?? new Date()) : null,
       planName: planName.trim(),
+      kind,
+      logoUrl: logoUrl.trim().length > 0 ? logoUrl.trim() : null,
       maxBranches,
       maxUsers,
       historyDays,
@@ -410,6 +465,140 @@ async function softDeleteOrRestoreTenant() {
   console.log(`\nSoft-deleted (archived) tenant "${tenant.name}".\n`);
 }
 
+async function hardDeleteTenant() {
+  const db = getDb();
+  const allTenants = await db.select().from(tenants).orderBy(tenants.createdAt);
+
+  if (allTenants.length === 0) {
+    console.log("\nNo tenants found in database. Nothing to hard-delete.\n");
+    return;
+  }
+
+  console.log("\n--- Hard-delete tenant (permanent wipe) ---");
+  console.log("\nAll tenants in this database:");
+  for (const t of allTenants) {
+    console.log(
+      `  • ${t.name} [${t.slug}] — ${t.status.toUpperCase()} (${t.planName}) — ${t.id}`,
+    );
+  }
+
+  // Find the target by exact slug, exact name, or a partial slug/name match.
+  // Nothing is deleted unless a real tenant row matches and is confirmed.
+  let target: (typeof allTenants)[number] | null = null;
+  while (!target) {
+    const query = (
+      await input({
+        message:
+          "Enter the tenant SLUG or NAME to hard-delete (leave blank to cancel):",
+      })
+    ).trim();
+    if (!query) {
+      console.log("\nHard delete cancelled. Nothing was deleted.\n");
+      return;
+    }
+    const needle = query.toLowerCase();
+    const exact = allTenants.filter(
+      (t) =>
+        t.slug.toLowerCase() === needle || t.name.toLowerCase() === needle,
+    );
+    const matches =
+      exact.length > 0
+        ? exact
+        : allTenants.filter(
+            (t) =>
+              t.slug.toLowerCase().includes(needle) ||
+              t.name.toLowerCase().includes(needle),
+          );
+
+    if (matches.length === 0) {
+      console.log(
+        `\nNo tenant matches "${query}". Nothing was deleted — check the slug or name and try again.\n`,
+      );
+      continue;
+    }
+    if (matches.length === 1) {
+      target = matches[0]!;
+      break;
+    }
+
+    const chosenId = await select({
+      message: `"${query}" matched ${matches.length} tenants — choose the one to hard-delete:`,
+      choices: [
+        ...matches.map((t) => ({
+          name: `${t.name} [${t.slug}] — ${t.status.toUpperCase()} (${t.planName})`,
+          value: t.id,
+        })),
+        { name: "Cancel — delete nothing", value: "" },
+      ],
+    });
+    if (!chosenId) {
+      console.log("\nHard delete cancelled. Nothing was deleted.\n");
+      return;
+    }
+    target = matches.find((t) => t.id === chosenId) ?? null;
+  }
+
+  // Re-read the chosen tenant from the database so stats always match the row
+  // that will actually be deleted.
+  const tenant = await db.query.tenants.findFirst({
+    where: eq(tenants.id, target.id),
+  });
+  if (!tenant) {
+    console.log("\nThat tenant no longer exists. Nothing was deleted.\n");
+    return;
+  }
+
+  const [branchRows, userRows, saleRows] = await Promise.all([
+    db.select({ value: count() }).from(branches).where(eq(branches.tenantId, tenant.id)),
+    db.select({ value: count() }).from(users).where(eq(users.tenantId, tenant.id)),
+    db.select({ value: count() }).from(sales).where(eq(sales.tenantId, tenant.id)),
+  ]);
+
+  console.log("\n==========================================");
+  console.log("HARD DELETE (PERMANENT WIPE)");
+  console.log("==========================================");
+  console.log(`Tenant : ${tenant.name} (${tenant.slug})`);
+  console.log(`ID     : ${tenant.id}`);
+  console.log(
+    `Rows   : ~${branchRows[0]?.value ?? 0} branches, ~${userRows[0]?.value ?? 0} users, ~${saleRows[0]?.value ?? 0} sales + catalogue, stock, payments, audit logs`,
+  );
+  console.log(
+    "This permanently removes the tenant and EVERY row it owns. It cannot be undone.",
+  );
+  console.log(
+    "Contact reports are kept (only unlinked from the tenant). Other tenants are untouched.",
+  );
+  console.log("==========================================\n");
+
+  const typedSlug = await input({
+    message: `Type the exact tenant slug "${tenant.slug}" to permanently delete it:`,
+  });
+  if (typedSlug.trim() !== tenant.slug) {
+    console.log("\nSlug mismatch — hard delete cancelled. Nothing was deleted.\n");
+    return;
+  }
+
+  const sure = await confirm({
+    message: `Last chance: permanently wipe "${tenant.name}" [${tenant.slug}] and all of its data?`,
+    default: false,
+  });
+  if (!sure) {
+    console.log("\nHard delete cancelled. Nothing was deleted.\n");
+    return;
+  }
+
+  const result = await db.transaction((tx) =>
+    wipeTenantDataBySlug(tx, tenant.slug),
+  );
+  if (!result) {
+    console.log(`\nNo tenant found with slug "${tenant.slug}". Nothing was deleted.\n`);
+    return;
+  }
+  console.log(
+    `\nPermanently deleted tenant "${result.tenant.name}" (${result.tenant.id}) and all related records: ${formatTenantWipeCounts(result.counts)}.\n`,
+  );
+}
+
 async function main() {
   console.log("\nNtangoPOS Manual Admin TUI (Rule 11 CLI)");
 
@@ -435,6 +624,10 @@ async function main() {
               name: "5. Soft-delete (archive) or restore tenant",
               value: "archive",
             },
+            {
+              name: "6. Hard-delete tenant (permanently wipe all its data)",
+              value: "hard_delete",
+            },
             { name: "Exit", value: "exit" },
           ],
         });
@@ -454,6 +647,7 @@ async function main() {
         else if (action === "flags") await editTenantFlagsAndStatus();
         else if (action === "reset_pw") await resetOwnerPasswordFlow();
         else if (action === "archive") await softDeleteOrRestoreTenant();
+        else if (action === "hard_delete") await hardDeleteTenant();
         else running = false;
       } catch (actionErr) {
         if (actionErr instanceof ZodError) {

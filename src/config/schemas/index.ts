@@ -9,3 +9,4 @@ export * from "./ussd.schema";
 export * from "./sale.schema";
 export * from "./payment.schema";
 export * from "./audit.schema";
+export * from "./contact.schema";

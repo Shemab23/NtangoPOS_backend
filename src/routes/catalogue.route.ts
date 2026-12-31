@@ -13,6 +13,7 @@ import { validate, type TypedRequest } from "../middleware/validate.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { registerRoute } from "../lib/openapi.js";
 import { catalogueService } from "../services/catalogue.service.js";
+import { deletionService } from "../services/deletion.service.js";
 
 const router = Router();
 const idParamSchema = z.object({ id: uuidSchema });
@@ -374,6 +375,141 @@ registerRoute({
   pathParams: [{ name: "id", description: "Product UUID" }],
   responses: {
     "200": { description: "Product reactivated (isActive = true)" },
+  },
+});
+
+// --- DELETE /api/catalogue/products/:id (Guarded Hard Delete) ---
+router.delete(
+  "/products/:id",
+  requireAuth(),
+  requireRole("owner"),
+  validate({ params: idParamSchema }),
+  async (
+    req: TypedRequest<
+      typeof emptySchema,
+      typeof emptySchema,
+      typeof idParamSchema
+    >,
+    res,
+    next,
+  ) => {
+    try {
+      const db = getDb();
+      const result = await db.transaction((tx) =>
+        deletionService.deleteProduct(
+          tx,
+          req.auth!.tenantId,
+          req.auth!.userId,
+          req.validated!.params.id,
+        ),
+      );
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+registerRoute({
+  method: "delete",
+  path: "/api/catalogue/products/{id}",
+  tag: "Catalogue",
+  summary:
+    "Permanently delete a product with no stock movements and at most 3 past sale lines (otherwise deactivate)",
+  pathParams: [{ name: "id", description: "Product UUID" }],
+  responses: {
+    "200": { description: "Product permanently deleted" },
+    "409": { description: "HARD_DELETE_BLOCKED: archive it instead" },
+  },
+});
+
+// --- DELETE /api/catalogue/categories/:id (Guarded Hard Delete) ---
+router.delete(
+  "/categories/:id",
+  requireAuth(),
+  requireRole("owner"),
+  validate({ params: idParamSchema }),
+  async (
+    req: TypedRequest<
+      typeof emptySchema,
+      typeof emptySchema,
+      typeof idParamSchema
+    >,
+    res,
+    next,
+  ) => {
+    try {
+      const db = getDb();
+      const result = await db.transaction((tx) =>
+        deletionService.deleteCategory(
+          tx,
+          req.auth!.tenantId,
+          req.auth!.userId,
+          req.validated!.params.id,
+        ),
+      );
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+registerRoute({
+  method: "delete",
+  path: "/api/catalogue/categories/{id}",
+  tag: "Catalogue",
+  summary:
+    "Permanently delete a category with at most 3 products (products lose the category; otherwise keep it)",
+  pathParams: [{ name: "id", description: "Category UUID" }],
+  responses: {
+    "200": { description: "Category permanently deleted" },
+    "409": { description: "HARD_DELETE_BLOCKED" },
+  },
+});
+
+// --- DELETE /api/catalogue/tax-groups/:id (Guarded Hard Delete) ---
+router.delete(
+  "/tax-groups/:id",
+  requireAuth(),
+  requireRole("owner"),
+  validate({ params: idParamSchema }),
+  async (
+    req: TypedRequest<
+      typeof emptySchema,
+      typeof emptySchema,
+      typeof idParamSchema
+    >,
+    res,
+    next,
+  ) => {
+    try {
+      const db = getDb();
+      const result = await db.transaction((tx) =>
+        deletionService.deleteTaxGroup(
+          tx,
+          req.auth!.tenantId,
+          req.auth!.userId,
+          req.validated!.params.id,
+        ),
+      );
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+registerRoute({
+  method: "delete",
+  path: "/api/catalogue/tax-groups/{id}",
+  tag: "Catalogue",
+  summary:
+    "Permanently delete a tax group with at most 3 products (products lose the tax group; otherwise keep it)",
+  pathParams: [{ name: "id", description: "Tax group UUID" }],
+  responses: {
+    "200": { description: "Tax group permanently deleted" },
+    "409": { description: "HARD_DELETE_BLOCKED" },
   },
 });
 

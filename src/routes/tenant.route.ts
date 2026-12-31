@@ -78,10 +78,26 @@ registerRoute({
   path: "/api/tenant/settings",
   tag: "Tenant",
   summary:
-    "Update receipt header/footer/TIN/visibility or loyalty discount rules (owner only)",
+    "Update business name/kind/logo, contact details, receipt header/footer/TIN/visibility or loyalty discount rules (owner only)",
   requestBodySchema: {
     type: "object",
     properties: {
+      name: { type: "string" },
+      kind: {
+        type: "string",
+        enum: [
+          "grocery",
+          "pharmacy",
+          "restaurant",
+          "boutique",
+          "electronics",
+          "cosmetics",
+          "stationery",
+          "hardware",
+          "other",
+        ],
+      },
+      logoUrl: { type: "string", nullable: true },
       loyaltyMinScore: { type: "integer" },
       loyaltyMinBasketRwf: { type: "integer" },
       loyaltyDiscountType: { type: "string", enum: ["percent", "fixed"] },
